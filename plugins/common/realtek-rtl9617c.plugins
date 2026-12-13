@@ -1,0 +1,2 @@
+# realtek-rtl9617c 平台公用插件（RTL9617C）
+# 平台应用 pon/pe/qos-v2 在 rtl9617c feed 里，按机型在 device plugins 追加。

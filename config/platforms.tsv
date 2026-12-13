@@ -1,0 +1,3 @@
+# platform	source	target	subtarget	family	cache_prefix	common_plugins
+airoha-an7581	ponwrt	airoha	an7581	Airoha AN7581 PON	ponwrt-an7581	plugins/common/airoha-an7581.plugins
+realtek-rtl9617c	youhua-immortalwrt	rtl9617c	generic	Realtek RTL9617C (Taurus)	immortalwrt-rtl9617c	plugins/common/realtek-rtl9617c.plugins

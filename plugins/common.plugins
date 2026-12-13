@@ -1,0 +1,10 @@
+# ============================================================================
+# plugins/common.plugins —— 公用层：所有机型默认都装的插件
+#
+# 只写插件名（catalog.tsv 的 name），一行一个，可用 # 注释。
+# 想给「全体机型」统一加/减插件，只改这里，12 个机型同时生效。
+# 个别机型不想要某项，在 configs/<机型>.plugins 里用 -name 排除即可。
+# ============================================================================
+luci-app        # 状态/装机必备：natmode + pon-status + igmpproxy（来自 qwe-qaq/luci-app）
+airoha-npu      # Airoha SoC 状态页（NPU / CPU / Frame Engine / PPE）
+xxeasymesh      # XxEasyMesh 控制器/代理 + LuCI 界面（预编译 aarch64，约 7.4 MiB）

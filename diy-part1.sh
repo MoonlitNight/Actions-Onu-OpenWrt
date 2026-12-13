@@ -14,6 +14,18 @@ mkdir -p "$PKG_DIR"
 # 预编译 / 本地维护的包放在 packages/ 下，由下面 ADD_XXEASYMESH 那段拷进 package/custom。
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 # ---------------------------------------------------------
+# 按机型清单载入插件开关（configs/<机型>.plugins；已含 plugins/common.plugins
+# 与 @set 展开）。只有最终集合里的插件开关为 true，其余 false。
+# 好处：一个机型要 passwall，不会让 12 个机型都去 clone 一遍。
+# 以下每个开关都用 : "${VAR:=默认}" 形式，环境里已导出时以导出值为准。
+# ---------------------------------------------------------
+if [ -n "${PROFILE:-}" ] && [ -f "$REPO_DIR/scripts/plugins.sh" ] \
+   && { [ -f "$REPO_DIR/configs/${PROFILE}.plugins" ] \
+        || ls "$REPO_DIR"/devices/*/"${PROFILE}"/plugins >/dev/null 2>&1; }; then
+  eval "$(bash "$REPO_DIR/scripts/plugins.sh" env "$PROFILE")"
+  echo "已按机型清单载入插件开关: ${PROFILE}"
+fi
+# ---------------------------------------------------------
 # 插件开关
 # ⚠ 关掉某个开关，defconfig 会把 config 里对应的 =y 静默剔除 —— 两处必须一起改。
 # ⚠ 标「只用 feeds」的，是本体（mosdns/smartdns/xray-core/sing-box）feeds 已有
@@ -21,24 +33,25 @@ REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 #   故只拷 luci 前端，本体一律用 feeds 的。
 # 温度不走插件：autocore 的 /sbin/tempinfo 提供（见 files/sbin/tempinfo）
 # ---------------------------------------------------------
-ADD_AIROHA_NPU=true # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
-ADD_FLUENT=false        # luci-theme-fluent：Fluent 2 风格主题
-ADD_FLUENT_LITE=false  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
-ADD_FLUENT_DASH=false  # luci-mod-fluentdashboard：可选状态概览卡片
-ADD_PASSWALL=true      # luci-app-passwall（只用 feeds 的依赖包）
-ADD_OPENCLASH=true     # luci-app-openclash ⚠ 依赖 Ruby/Rust，编译极慢
-ADD_MOSDNS=true        # luci-app-mosdns（本体只用 feeds 的 mosdns）
-ADD_LUCKY=true         # luci-app-lucky（DDNS + socat）
-ADD_TAILSCALE=true     # luci-app-tailscale（本体只用 feeds 的 tailscale）
-ADD_OPENLIST=true      # luci-app-openlist2（alist/openlist 挂载）
-ADD_SMARTDNS=true      # luci-app-smartdns（本体只用 feeds 的 smartdns）
-ADD_EASYTIER=true      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
-ADD_POWEROFF=true      # luci-app-poweroffdevice（关机）
-ADD_OWQ_WOL=true       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
-ADD_WATCHDOG=true      # luci-app-watchdog（看门狗，包在子目录，需特殊处理）
-ADD_TASKPLAN=true      # luci-app-taskplan（定时任务）
-ADD_OAF=true           # luci-app-oaf（应用过滤，含内核模块，高风险）
-ADD_LUCI_APP=true       # qwe-qaq/luci-app 仓库（monorepo）
+: "${ADD_AIROHA_NPU:=true}"    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
+: "${ADD_FLUENT:=false}"       # luci-theme-fluent：Fluent 2 风格主题
+: "${ADD_FLUENT_LITE:=false}"  # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
+: "${ADD_FLUENT_DASH:=false}"  # luci-mod-fluentdashboard：可选状态概览卡片
+: "${ADD_VANTAGE:=false}"      # luci-theme-vantage / luci-app-vantage（realtek-rtl9617c 平台常用）
+: "${ADD_PASSWALL:=true}"      # luci-app-passwall（只用 feeds 的依赖包）
+: "${ADD_OPENCLASH:=true}"     # luci-app-openclash ⚠ 依赖 Ruby/Rust，编译极慢
+: "${ADD_MOSDNS:=true}"        # luci-app-mosdns（本体只用 feeds 的 mosdns）
+: "${ADD_LUCKY:=true}"         # luci-app-lucky（DDNS + socat）
+: "${ADD_TAILSCALE:=true}"     # luci-app-tailscale（本体只用 feeds 的 tailscale）
+: "${ADD_OPENLIST:=true}"      # luci-app-openlist2（alist/openlist 挂载）
+: "${ADD_SMARTDNS:=true}"      # luci-app-smartdns（本体只用 feeds 的 smartdns）
+: "${ADD_EASYTIER:=true}"      # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
+: "${ADD_POWEROFF:=true}"      # luci-app-poweroffdevice（关机）
+: "${ADD_OWQ_WOL:=true}"       # luci-app-owq-wol（网络唤醒，依赖 etherwake）
+: "${ADD_WATCHDOG:=true}"      # luci-app-watchdog（看门狗，包在子目录，需特殊处理）
+: "${ADD_TASKPLAN:=true}"      # luci-app-taskplan（定时任务）
+: "${ADD_OAF:=true}"           # luci-app-oaf（应用过滤，含内核模块，高风险）
+: "${ADD_LUCI_APP:=true}"       # qwe-qaq/luci-app 仓库（monorepo）
                         #   ├─ luci-app-natmode     NAT 类型三选一（网络 → NAT 类型）
                         #   ├─ luci-app-pon-status  PON 光模块卡片（概览页「系统」下一格）
                         #   ├─ luci-app-igmpproxy    IGMP Proxy 组播代理 Web 界面
@@ -270,7 +283,7 @@ fi
 # 源 Enceka/luci-app-airoha-npu v1.4.0（独立维护，自带 zh_Hans / es 翻译，
 # po 主名已是 airoha-npu.po；根目录直接是包结构，无「根目录+同名子目录」坏结构）。
 if [ "$ADD_AIROHA_NPU" = "true" ]; then
- if ! clone https://github.com/Enceka/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu" feature/qdma-cma-pool; then
+ if ! clone https://github.com/Enceka/luci-app-airoha-npu "$PKG_DIR/luci-app-airoha-npu" "${ADD_AIROHA_NPU_REF:-main}"; then
  echo "::error::luci-app-airoha-npu 拉取失败，后续 defconfig 会静默剔除该包"
  exit 1
  fi
@@ -417,6 +430,28 @@ if [ "$ADD_OAF" = "true" ]; then
     cp -r "$PKG_DIR/OpenAppFilter/$p" "$PKG_DIR/" 2>/dev/null
   done
   rm -rf "$PKG_DIR/OpenAppFilter"
+fi
+# ---------------------------------------------------------
+# Vantage 主题（monorepo 子目录提取；主要供 realtek-rtl9617c 平台）
+# 由 plugins.sh env 的 ADD_VANTAGE 控制（catalog: vantage）
+# ---------------------------------------------------------
+if [ "${ADD_VANTAGE:-false}" = "true" ]; then
+  VT_TMP="$(mktemp -d)/luci-theme-vantage"
+  if clone https://github.com/anothaDev/luci-theme-vantage "$VT_TMP" main; then
+    for p in luci-theme-vantage luci-app-vantage; do
+      if [ -d "$VT_TMP/$p" ]; then
+        rm -rf "$PKG_DIR/$p"; cp -a "$VT_TMP/$p" "$PKG_DIR/$p"
+        echo "✅ 已拷贝: $p (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/$p/Makefile" 2>/dev/null | sed 's/PKG_VERSION:=//'))"
+      else
+        echo "::error::$VT_TMP/$p 不存在，Vantage 无法索引"
+        exit 1
+      fi
+    done
+    rm -rf "$VT_TMP"
+  else
+    echo "::error::Vantage 主题仓库拉取失败"
+    exit 1
+  fi
 fi
 # ---------------------------------------------------------
 # 校验：开关为 true 的包必须拉到，否则 defconfig 会静默剔除

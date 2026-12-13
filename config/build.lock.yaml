@@ -1,0 +1,4 @@
+# 最近一次成功构建的源码 SHA（仅记录/追溯，不强制锁定；ref 跟分支滚动）。
+# 由 workflow 构建成功后自动回写。
+ponwrt: {ref: master, sha: "", updated: ""}
+youhua-immortalwrt: {ref: "feat/rtl9617c-pt1570-h10-ct", sha: "", updated: ""}

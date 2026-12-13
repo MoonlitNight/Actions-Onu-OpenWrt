@@ -1,0 +1,41 @@
+# ============================================================================
+# plugins/catalog.tsv —— 插件目录（唯一事实源）
+#
+# 一行一个「可选的插件单元」，TAB 分隔四列：
+#   name      插件名（configs/<机型>.plugins 里引用的就是它）
+#   switch    diy-part1.sh 里的环境变量开关，脚本据此决定是否 clone / 拷贝
+#   packages  该插件提供的包（逗号分隔）；启用时生成 CONFIG_PACKAGE_<pkg>=y
+#   fetch     拉取方式：git:<url>#<branch> 或 local:<packages 下的子目录>
+#
+# 注意：
+#   · 只定义「是什么」，不代表任何机型启用；启用由 common.plugins / sets / 机型 .plugins 决定。
+#   · 多个插件共用一个 switch/仓库是允许的（如 luci-app / ledpanel / fttr-bootsel 都来自
+#     qwe-qaq/luci-app，switch 同为 ADD_LUCI_APP）；解析器会去重，只 clone 一次。
+#   · 依赖包（kmod-oaf / kmod-tun / etherwake 等）写在 packages 里，启用插件时一并 =y。
+#   · FTTR 系列（openwrt-fttr / kmod-h3c-fmcs / kmod-fiberhome-fsl …）仍按 PROFILE 走
+#     diy-part1.sh 的专用分支，不在此表。
+# ============================================================================
+# name	switch	packages	fetch
+luci-app	ADD_LUCI_APP	luci-app-natmode,luci-app-pon-status,luci-app-igmpproxy	git:https://github.com/qwe-qaq/luci-app#main
+ledpanel	ADD_LUCI_APP	luci-app-ledpanel	git:https://github.com/qwe-qaq/luci-app#main
+fttr-bootsel	ADD_LUCI_APP	luci-app-fttr-bootsel	git:https://github.com/qwe-qaq/luci-app#main
+airoha-npu	ADD_AIROHA_NPU	luci-app-airoha-npu,luci-i18n-airoha-npu-zh-cn	git:https://github.com/Enceka/luci-app-airoha-npu#main
+xxeasymesh	ADD_XXEASYMESH	xxeasymesh,luci-app-xxeasymesh	local:packages
+passwall	ADD_PASSWALL	luci-app-passwall	git:https://github.com/Openwrt-Passwall/openwrt-passwall#main
+openclash	ADD_OPENCLASH	luci-app-openclash	git:https://github.com/vernesong/OpenClash#master
+mosdns	ADD_MOSDNS	luci-app-mosdns,geo2txt	git:https://github.com/sbwml/luci-app-mosdns#v5
+smartdns	ADD_SMARTDNS	luci-app-smartdns	git:https://github.com/pymumu/luci-app-smartdns#master
+lucky	ADD_LUCKY	luci-app-lucky	git:https://github.com/sirpdboy/luci-app-lucky#main
+openlist	ADD_OPENLIST	luci-app-openlist2	git:https://github.com/sbwml/luci-app-openlist2#main
+tailscale	ADD_TAILSCALE	luci-app-tailscale	git:https://github.com/asvow/luci-app-tailscale#main
+easytier	ADD_EASYTIER	luci-app-easytier,kmod-tun,easytier	git:https://github.com/EasyTier/luci-app-easytier#main
+poweroff	ADD_POWEROFF	luci-app-poweroffdevice	git:https://github.com/sirpdboy/luci-app-poweroffdevice#master
+owq-wol	ADD_OWQ_WOL	luci-app-owq-wol,etherwake	git:https://github.com/isalikai/luci-app-owq-wol#main
+watchdog	ADD_WATCHDOG	luci-app-watchdog	git:https://github.com/sirpdboy/luci-app-watchdog#main
+taskplan	ADD_TASKPLAN	luci-app-taskplan	git:https://github.com/sirpdboy/luci-app-taskplan#main
+oaf	ADD_OAF	luci-app-oaf,appfilter,kmod-oaf	git:https://github.com/destan19/OpenAppFilter#master
+fluent	ADD_FLUENT	luci-theme-fluent	git:https://github.com/LazuliKao/luci-theme-fluent#main
+fluent-lite	ADD_FLUENT_LITE	luci-theme-fluent-lite	git:https://github.com/LazuliKao/luci-theme-fluent#main
+fluent-dash	ADD_FLUENT_DASH	luci-mod-fluentdashboard	git:https://github.com/LazuliKao/luci-theme-fluent#main
+vantage		luci-theme-vantage,luci-app-vantage,luci-i18n-vantage-theme-zh-cn	feed:vantage
+rtl9617c-pon		luci-app-rtl9617c-pon,luci-app-rtl9617c-pe,luci-app-rtl9617c-qos-v2	feed:rtl9617c

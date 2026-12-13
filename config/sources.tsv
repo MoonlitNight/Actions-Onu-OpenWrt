@@ -1,0 +1,4 @@
+# source	repo	feeds	default_ref	artifacts_dir
+# 源码层：每个上游仓库一行。repo 可换 fork；default_ref 可被 device.conf 的 ref 覆盖。
+ponwrt	MoonlitNight/ponwrt	feeds-ponwrt.conf	master	bin/targets/airoha
+youhua-immortalwrt	crysister/rtl9617c-immortalwrt	feeds-rtl9617c.conf	feat/rtl9617c-pt1570-h10-ct	bin/targets/rtl9617c/generic

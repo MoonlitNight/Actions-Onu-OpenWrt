@@ -1,0 +1,89 @@
+# 总入口：按 devices/ 生成矩阵，逐设备复用 _firmware.yml 构建
+name: Build All Devices
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: '平台过滤，逗号分隔（留空=全部）。可选：airoha-an7581, airoha-an7583, realtek-rtl9617c'
+        required: false
+        default: ''
+      ids:
+        description: '设备 id 过滤，逗号分隔（留空=该平台全部）'
+        required: false
+        default: ''
+      max_parallel:
+        description: '最大并行 job 数（1-20）'
+        required: false
+        default: '3'
+      release:
+        description: '构建成功后发布到 Release'
+        required: false
+        default: false
+        type: boolean
+      fw_author:
+        description: '固件版本后缀作者名'
+        required: false
+        default: 'qwe'
+  repository_dispatch:
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  plan:
+    name: Resolve device matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      firmware_matrix: ${{ steps.m.outputs.firmware_matrix }}
+      firmware_count: ${{ steps.m.outputs.firmware_count }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build matrix
+        id: m
+        env:
+          PLATFORMS: ${{ github.event.inputs.platforms }}
+          IDS: ${{ github.event.inputs.ids }}
+        run: |
+          ARGS=""
+          [ -n "${PLATFORMS:-}" ] && ARGS="$ARGS --platforms ${PLATFORMS}"
+          [ -n "${IDS:-}" ] && ARGS="$ARGS --ids ${IDS}"
+          python3 scripts/gen-matrix.py --github-output "$GITHUB_OUTPUT" $ARGS
+          echo "=== devices ==="
+          python3 scripts/gen-matrix.py --list $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: ${{ matrix.id }} (${{ matrix.platform }})
+    needs: plan
+    if: needs.plan.outputs.firmware_count != '0'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.max_parallel || '3') }}
+      matrix: ${{ fromJSON(needs.plan.outputs.firmware_matrix) }}
+    uses: ./.github/workflows/_firmware.yml
+    with:
+      id: ${{ matrix.id }}
+      platform: ${{ matrix.platform }}
+      source_repo: ${{ matrix.repo }}
+      source_ref: ${{ matrix.ref }}
+      feeds_file: config/feeds/${{ matrix.feeds }}
+      target: ${{ matrix.target }}
+      subtarget: ${{ matrix.subtarget }}
+      image_device: ${{ matrix.device }}
+      config_mode: ${{ matrix.config_mode }}
+      config_path: ${{ matrix.config }}
+      output_glob: ${{ matrix.output_glob }}
+      packages_after_defconfig: ${{ matrix.packages_after_defconfig }}
+      patches: ${{ matrix.patches }}
+      files: ${{ matrix.files }}
+      extra_config: ${{ matrix.extra_config }}
+      cache_prefix: ${{ matrix.cache_prefix }}
+      upload_release: ${{ github.event.inputs.release == 'true' }}
+      fw_author: ${{ github.event.inputs.fw_author || 'qwe' }}
+    secrets: inherit

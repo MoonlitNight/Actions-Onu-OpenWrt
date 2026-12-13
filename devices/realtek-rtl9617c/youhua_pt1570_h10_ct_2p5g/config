@@ -1,0 +1,76 @@
+# ============================================================================
+# Seed configuration for the Youhua PT1570-H10-CT 2.5G image.
+#
+# Optimized from a full `make menuconfig` .config: only the "intent" is kept
+# (target/device + user-facing packages); everything else is left for
+# `make defconfig` to expand from tree defaults.
+#
+# Notes:
+#   * Vantage theme packages are NOT in immortalwrt/luci; the CI workflow
+#     stages them into package/ before building (see build-pt1570-h10-ct.yml).
+#   * luci-i18n-* are HIDDEN:=1 packages, so `make defconfig` would drop them;
+#     the CI workflow re-asserts them as =y after defconfig. Keep them listed
+#     here as the declaration source.
+#   * Diagnostic tools are pinned =y so they are INSTALLED into the image
+#     (menuconfig left them =m, which only builds .ipk without installing).
+#
+# Local usage:
+#   cp configs/pt1570-h10-ct.config .config
+#   make defconfig    # (then re-add the luci-i18n-* =y lines if you need zh-cn)
+#   make -j$(nproc)
+# ============================================================================
+
+CONFIG_TARGET_rtl9617c=y
+CONFIG_TARGET_rtl9617c_generic=y
+
+CONFIG_TARGET_MULTI_PROFILE=y
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_youhua_pt1570_h10_ct_2p5g=y
+CONFIG_TARGET_DEVICE_PACKAGES_rtl9617c_generic_DEVICE_youhua_pt1570_h10_ct_2p5g=""
+
+# --- Base web UI ------------------------------------------------------------
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-app-firewall=y
+CONFIG_PACKAGE_luci-app-package-manager=y
+CONFIG_PACKAGE_luci-mod-system=y
+CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_uhttpd-mod-ubus=y
+
+# --- Vantage theme + dashboard (fetched & selected by the CI workflow) ------
+CONFIG_PACKAGE_luci-theme-vantage=y
+CONFIG_PACKAGE_luci-app-vantage=y
+
+# --- Platform LuCI apps (from the rtl9617c feed) -----------------
+# pon  -> ONU/PON optical link (DDMI / auth / CPU OPP)
+# pe   -> PE0/PE1 coprocessor dashboard
+# qos-v2 -> smart HW flow control v2 (also hardware accel/offload, VPN accel,
+#           DoS protection, traffic mirror-capture, POL2 hardware behavior audit;
+#           WITH_DPI pulls kmod-dpi + tc + kmod-sched-*)
+CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
+CONFIG_PACKAGE_luci-app-rtl9617c-pe=y
+CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y
+CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2_WITH_DPI=y
+
+# --- Chinese language packs (HIDDEN; workflow re-asserts after defconfig) ---
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-rtl9617c-pon-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-rtl9617c-qos-v2-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-rtl9617c-pe-zh-cn=y
+
+# --- Diagnostic / convenience tools (installed into the image) -------------
+CONFIG_PACKAGE_iperf3=y
+CONFIG_PACKAGE_ethtool=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_tc=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_htop=y
+CONFIG_PACKAGE_openssl-util=y
+CONFIG_PACKAGE_mtr-nojson=y
+CONFIG_PACKAGE_socat=y
+CONFIG_PACKAGE_conntrack=y
+
+# --- Build diagnostics ------------------------------------------------------
+CONFIG_DEVEL=y
+CONFIG_BUILD_LOG=y

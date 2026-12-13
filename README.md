@@ -1,6 +1,6 @@
 # PonWrt CI — Airoha AN758x PON 云编译
 
-自用仓库。基于 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt) 模板重构，用 GitHub Actions 编译 Airoha **AN7581 / AN7583** PON 光猫固件。源码可选 `pbs05/ponwrt` 或 `qwe-qaq/ponwrt`（分支 `master`），带机型选择、滚动构建缓存、FTTR 下行控制面、固件发布。
+自用仓库。基于 [P3TERX/Actions-OpenWrt](https://github.com/P3TERX/Actions-OpenWrt) 模板重构，用 GitHub Actions 编译光猫固件。当前保留 2 台机型：**Nokia XG-140G-TF**（`MoonlitNight/ponwrt` @ `master`）与 **Youhua PT1570-H10-CT**（`crysister/rtl9617c-immortalwrt` @ `feat/rtl9617c-pt1570-h10-ct`）。
 
 ## 目录
 
@@ -23,12 +23,15 @@
 | 路径 | 内容 |
 |---|---|
 | `.github/workflows/` | 6 个工作流：单机型构建、批量构建、缓存预热、保活、清理、FTTR 拉取测试 |
-| `configs/` | 12 份按机型命名的精简 diffconfig，加载后必须 `make defconfig` 展开 |
-| `diy-part1.sh` | feeds 装完后拉取 / 拷贝可选包到 `package/custom`，重建包索引 |
+| `config/` | 源码层与平台层：`sources.tsv`（仓库/分支/feeds）、`platforms.tsv`（平台分组）、`feeds/` |
+| `devices/` | 设备层：同类型机型归入 `devices/<platform>/<model>/`，含 `device.conf`+`config`+`plugins` |
+| `configs/` | 旧的扁平配置（兼容层，逐步由 `devices/` 取代）；同名 `.plugins` 是插件差异清单 |
+| `plugins/` | 插件分层：`catalog.tsv` 插件定义、`common/<platform>.plugins` 平台公用、`sets/*.plugins` 复用层 |
+| `diy-part1.sh` | feeds 装完后按 `devices/<平台>/<机型>/plugins` 解析结果拉取 / 拷贝所需插件到 `package/custom`，重建包索引 |
 | `diy-part2.sh` | 时区、5G 无线、概览页 CPU 行、固件版本后缀、加密可选包 |
 | `files/` | 覆盖进源码树的 `/sbin/cpuusage`、`/sbin/tempinfo` 与 `uci-defaults` 脚本 |
 | `packages/` | 随仓库携带的 `xxeasymesh` 2.0.3 与 `luci-app-xxeasymesh`（aarch64 预编译，无源码仓） |
-| `scripts/` | 缓存、defconfig、host/Rust 预编译、cargo 补丁、LuCI 补丁、凭证 askpass 等 |
+| `scripts/` | 缓存、defconfig、插件解析（`plugins.sh`）、host/Rust 预编译、cargo 补丁、LuCI 补丁、凭证 askpass 等 |
 
 ## 快速开始
 
@@ -36,7 +39,7 @@
 
 1. **Warm Build Cache**：选 `soc`、`source`、`prebuilt_host`，先建工具链缓存。
 2. **Build PonWrt**：选 `soc` / `profile` → `scope=firmware` 出固件。
-3. 编完从 Releases 或 workflow run 的 Artifacts 取固件；仍超时就精简 `configs/<机型>.config` 里的包。
+3. 编完从 Releases 或 workflow run 的 Artifacts 取固件；仍超时就精简 `devices/<平台>/<机型>/config` 里的包。
 
 **默认值的坑**：主流程 `build-ponwrt.yml` 手动触发时 `source` 默认 `fork`、`profile` 默认 `fiberhome_an4475-g2`；`warm-cache.yml` 的 `source` 默认却是 `pbs05/ponwrt`。缓存 key 前缀含源站，两边不一致就白预热——预热时把 `source` 改成和正式构建一样。同理 `prebuilt_host` 两种模式各有一条缓存线，预热与主流程必须同模式。
 
@@ -46,8 +49,10 @@
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
+| `build-all.yml` | 手动 / `repository_dispatch` | 读 `devices/**` 生成矩阵，按平台/设备过滤，逐台调用 `_firmware.yml` |
+| `_firmware.yml` | 被 `build-all.yml` 调用 | 可复用：按 `device.conf` 签出 `source@ref`、选 feeds、加载 config、编译单台 |
 | `build-ponwrt.yml` | 手动 / `repository_dispatch` | 单机型构建：恢复缓存 → 编译 → 存缓存 → 轮换旧代 → 发布固件 |
-| `Build-PonWrt-all.yml` | 手动 / `repository_dispatch` | 按 `configs/*.config` 展开机型矩阵，每个机型一个 job，最后聚合到**一个** Release |
+| `Build-PonWrt-all.yml` | 手动 / `repository_dispatch` | 旧批量流程（依赖已移除的 `configs/`，仅作历史保留；批量请用 `build-all.yml`） |
 | `warm-cache.yml` | 手动 / 每周一 03:17 UTC | 预热工具链缓存，`soc × host_mode` 矩阵最多 4 个 job（`max-parallel: 2`） |
 | `cache-keepalive.yml` | 每 3 天 00:00 UTC / 手动 | 按前缀列出最新一代并真实恢复，刷新 `actions/cache` 的 7 天访问时间；`dry_run=true` 只列不恢复 |
 | `cache-clean.yml` | 手动 / 每周一 04:20 UTC | `rollover` / `backup` / `prefix` / `all` / `runs` 五种清理模式 |
@@ -64,7 +69,7 @@
 | `source` | `fork` | `fork`（qwe-qaq/ponwrt）/ `pbs05/ponwrt`；必须和预热一致 |
 | `branch` | `master` | 源码分支 |
 | `soc` | `an7581` | 与机型冲突时以机型为准：`nokia_xg-040g-mf*` → an7583，其余 an7581 |
-| `profile` | `fiberhome_an4475-g2` | 12 个机型里选一个；choice 列表里**没有** `all` |
+| `profile` | `fiberhome_hg5585f-ct` | 旧单机型流程用；新流程请用 `build-all.yml` |
 | `scope` | `firmware` | `toolchain-only` 只建缓存，不出固件、不发 Release |
 | `prebuilt_host` | `true` | runner 的 Go/Rust/LLVM；`false` 全从源码编，产物可复现 |
 | `ignore_cache` | `false` | 跳过恢复强制重编，仍会存新一代 |
@@ -82,14 +87,18 @@
 
 ## 机型与配置
 
-仓库提供 12 份单机型精简配置，每份只写与基座的差异，加载后由 `make defconfig` 展开。`Load custom configuration` 把它 `cat >> .config`，`Apply device profile` 再清掉所有 `CONFIG_TARGET_DEVICE_*` 并只打开目标机型。
+仓库现只保留 **2 台机型**，按平台放在 `devices/<平台>/<机型>/`，每台含 `device.conf`（源码/分支/device/config 来源）+ `config` + `plugins`：
 
-| SoC | 配置文件（profile） |
-|---|---|
-| AN7581 | `fiberhome_hg5382a`、`fiberhome_an4475-g2`、`fiberhome_hg5585f-ct`、`fiberhome_hg5585f-cu`、`gemtek_xg2010g`、`nokia_xg-040g-md-ubi`、`nokia_xg-040g-tf-ubi`、`unionman_ung00a`、`znxt_zn504xg-d`、`znxt_zn515xg-d`、`h3c_hm2004-du` |
-| AN7583 | `nokia_xg-040g-mf-ubi` |
+| 平台 | 机型 | 源码 / 分支 | config 模式 |
+|---|---|---|---|
+| airoha-an7581 | `nokia_xg-140g-tf-ubi`（140G-TF） | `MoonlitNight/ponwrt` @ `master` | `replace`（本仓库整份 config） |
+| realtek-rtl9617c | `youhua_pt1570_h10_ct_2p5g`（PT1570-H10-CT） | `crysister/rtl9617c-immortalwrt` @ `feat/rtl9617c-pt1570-h10-ct` | `replace`（本仓库 seed config） |
 
-**AN4475-G2**：板级 DTS / profile 只在 `qwe-qaq/ponwrt@master`，`source` 必须选 `fork`；factory UBI 卷为 2 MiB（`AN4-2MiB` 容器）。配置文件里还启用了 `luci-app-ledpanel`（PCA9555 的 15 颗灯）和下行 PON 的 FTTR 控制面。
+其余机型配置已移除；新增机型只需在 `devices/<平台>/` 下加子目录（见 `devices/README.md`）。
+
+**上游与配置**：140G-TF 直接使用 `MoonlitNight/ponwrt` 的 `master` 分支，`config` 为本仓库整份 config；PT1570 使用 `crysister` 的 feat 分支 + 本仓库 seed config。
+
+**与原仓库 CI 对齐（140G-TF）**：复刻其 `build-xg140g-tf.yml` —— 追加 Vantage feed、`luci-app-airoha-npu@main`、5 个 `CONFIG_PACKAGE_*`、`CONFIG_CCACHE=y`，以及 `files/etc/uci-defaults/zzzz-vantage-theme`（默认主题）。
 
 **HM2004-DU**：FTTR 主网关，配置里启用 `kmod-h3c-fmcs` + `h3c-fmcs-firmware`（`FTTR_TOP.sbit`）+ `openwrt-fttr` + `luci-app-fttr` + `luci-app-fttr-bootsel`。
 
@@ -97,13 +106,20 @@
 
 ## 插件与包
 
-`diy-part1.sh` 负责把包放进 `package/custom` 并重建索引（`make prepare-tmpinfo`），**是否编进固件由 `configs/<profile>.config` 里的 `CONFIG_PACKAGE_xxx=y` 决定**。脚本头部明确要求改两处：关开关时同步把对应配置行删掉或改成 `# ... is not set`；只改脚本，`defconfig` 会静默剔除 `=y`；只改配置，会白 clone 一个仓库。
+`diy-part1.sh` 负责把包放进 `package/custom` 并重建索引（`make prepare-tmpinfo`）。**「哪台机型编哪些插件」由分层清单决定，不再靠全局开关手工同步**：
 
-默认 `true` 的开关：`ADD_AIROHA_NPU`、`ADD_LUCI_APP`、`ADD_PASSWALL`、`ADD_OPENCLASH`（⚠ 拖 Ruby/Rust，编译极慢）、`ADD_MOSDNS`、`ADD_LUCKY`、`ADD_TAILSCALE`、`ADD_OPENLIST`、`ADD_SMARTDNS`、`ADD_EASYTIER`、`ADD_POWEROFF`、`ADD_OWQ_WOL`、`ADD_WATCHDOG`、`ADD_TASKPLAN`、`ADD_OAF`、`ADD_XXEASYMESH`，以及 FTTR 系列。
+| 层 | 文件 | 作用 |
+|---|---|---|
+| 定义层 | `plugins/catalog.tsv` | 每个插件「是什么」：`switch`、提供的包、拉取方式；只定义不启用 |
+| 公用层 | `plugins/common.plugins` | 所有机型默认都装的插件（写一次） |
+| 复用层 | `plugins/sets/*.plugins` | 成组插件，供多机型 `@组名` 引用（proxy / nas / remote / theme） |
+| 机型层 | `devices/<平台>/<机型>/plugins` | 只写差异：`name` 追加、`@组` 引入、`-name` 排除 |
 
-默认 `false`：`ADD_FLUENT` / `ADD_FLUENT_LITE` / `ADD_FLUENT_DASH`（Fluent 主题三选一，lite 与 fluent 互斥）。
+`最终启用 = common ∪ 各 @set ∪ 机型 +name − 所有 -name`。`scripts/plugins.sh env|config|required|show|check` 把它解析成三份结果：`diy-part1.sh` 的 `ADD_*` 开关（只 clone 需要的仓库）、追加进 `.config` 的 `CONFIG_PACKAGE_*=y`、`Validate configuration` 的校验清单。工作流在「Load custom configuration」里自动 `plugins.sh config >> .config`。
 
-当前 12 份 config 里实际 `=y` 的通用第三方包只有：`luci-app-airoha-npu`、`luci-app-pon-status`、`luci-app-natmode`、`luci-app-igmpproxy`、`xxeasymesh`、`luci-app-xxeasymesh`；`luci-app-ledpanel` 仅 AN4475-G2，`luci-app-fttr-bootsel` 仅 HM2004-DU。PassWall / OpenClash / DNS / VPN 等可选插件在配置第 19 节默认注释，`Validate configuration` 对 `luci-app-passwall` / `xray-core` / `sing-box` 未启用只给 warning。
+想加/减插件：**整个平台**改 `plugins/common/<平台>.plugins`；**一组机型**改 `plugins/sets/`；**单台机型**改 `devices/<平台>/<机型>/plugins`。`diy-part1.sh` 的开关会在运行时被清单覆盖，无需再手工两处同步。
+
+当前两台机型分别继承平台公用插件（`airoha-an7581` / `realtek-rtl9617c`）；PassWall / OpenClash / DNS / VPN 等在 `catalog.tsv` 里有定义、但默认不在任何清单里，需要时在对应机型 `plugins` 里加名字即可。
 
 几个实现细节：
 

@@ -759,6 +759,13 @@ jobs:
             exit 1
           fi
 
+          # 按机型插件清单追加第三方插件包
+          # （plugins/common.plugins 公用层 + plugins/sets 复用层 + configs/<机型>.plugins 差异层）
+          if [ -n "${PROFILE:-}" ] && [ -f "$GITHUB_WORKSPACE/configs/${PROFILE}.plugins" ]; then
+            bash "$GITHUB_WORKSPACE/scripts/plugins.sh" config "${PROFILE}" >> .config
+            echo "✅ 已按 configs/${PROFILE}.plugins 追加插件包: $(bash "$GITHUB_WORKSPACE/scripts/plugins.sh" required "${PROFILE}" | tr '\n' ' ')"
+          fi
+
       - name: Apply device profile
         run: |
           cd "$BUILD_ROOT/openwrt"
@@ -846,7 +853,18 @@ jobs:
 
           # 状态插件校验：第三方包缺失时 =y 被当无效符号删掉，界面里就少菜单
           OPT_MISS=""
+          # 只对本机型插件清单里声明了的「关键界面插件」做硬校验，
+          # 某机型主动 -排除 掉某个就不再误报（清单见 configs/<机型>.plugins）。
+          if [ -n "${PROFILE:-}" ] && [ -f "$GITHUB_WORKSPACE/configs/${PROFILE}.plugins" ]; then
+            PLUGIN_REQ="$(bash "$GITHUB_WORKSPACE/scripts/plugins.sh" required "${PROFILE}" | tr '\n' ' ')"
+          else
+            PLUGIN_REQ="luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy"
+          fi
+          CRIT_UI=""
           for p in luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy; do
+            printf '%s\n' "$PLUGIN_REQ" | tr ' ' '\n' | grep -qx "$p" && CRIT_UI="$CRIT_UI $p" || true
+          done
+          for p in $CRIT_UI; do
             if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               OPT_MISS="$OPT_MISS $p"
               echo "::warning::${p} 在 defconfig 后未启用"

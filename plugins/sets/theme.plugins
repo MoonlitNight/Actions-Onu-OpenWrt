@@ -1,0 +1,2 @@
+# plugins/sets/theme.plugins —— 主题组合（fluent 与 fluent-lite 互斥，二选一）
+fluent

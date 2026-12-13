@@ -1,0 +1,5 @@
+# plugins/sets/proxy.plugins —— 科学上网组合（供多机型 @proxy 引用）
+# 本体（xray-core / sing-box）由 feeds 提供，这里只启用 LuCI 前端与 DNS 分流。
+passwall
+mosdns
+smartdns

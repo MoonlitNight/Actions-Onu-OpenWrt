@@ -1,0 +1,352 @@
+# 可复用工作流：按 devices/ 的设备参数构建单个固件
+# 由 build-all.yml（矩阵）或 build-device.yml（单台）调用。
+name: _firmware
+
+on:
+  workflow_call:
+    inputs:
+      id:            { type: string, required: true }
+      platform:      { type: string, required: true }
+      source_repo:   { type: string, required: true }
+      source_ref:    { type: string, required: true }
+      feeds_file:    { type: string, required: true }
+      target:        { type: string, required: true }
+      subtarget:     { type: string, required: true }
+      image_device:  { type: string, required: true }
+      config_mode:   { type: string, required: true }
+      config_path:   { type: string, required: true }
+      output_glob:   { type: string, required: true }
+      packages_after_defconfig: { type: string, default: "" }
+      patches:       { type: string, default: "" }
+      files:         { type: string, default: "" }
+      extra_config:  { type: string, default: "" }
+      cache_prefix:  { type: string, required: true }
+      upload_release: { type: boolean, default: false }
+      fw_author:     { type: string, default: "qwe" }
+    secrets:
+      PRIVATE_TOKEN: { required: false }
+
+concurrency:
+  group: ${{ inputs.platform }}-${{ inputs.id }}
+  cancel-in-progress: false
+
+env:
+  BUILD_ROOT: /workdir
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: write
+      actions: read
+    env:
+      ID: ${{ inputs.id }}
+      PROFILE: ${{ inputs.id }}
+      SOURCE_REPO: ${{ inputs.source_repo }}
+      SOURCE_REF: ${{ inputs.source_ref }}
+      FEEDS_FILE: ${{ inputs.feeds_file }}
+      TARGET: ${{ inputs.target }}
+      SUBTARGET: ${{ inputs.subtarget }}
+      IMAGE_DEVICE: ${{ inputs.image_device }}
+      CONFIG_MODE: ${{ inputs.config_mode }}
+      CONFIG_PATH: ${{ inputs.config_path }}
+      OUTPUT_GLOB: ${{ inputs.output_glob }}
+      PACKAGES_AFTER_DEFCONFIG: ${{ inputs.packages_after_defconfig }}
+      PATCHES_DIR: ${{ inputs.patches }}
+      FILES_DIR: ${{ inputs.files }}
+      EXTRA_CONFIG: ${{ inputs.extra_config }}
+      CACHE_PREFIX: ${{ inputs.cache_prefix }}
+      UPLOAD_RELEASE: ${{ inputs.upload_release && 'true' || 'false' }}
+      FW_AUTHOR: ${{ inputs.fw_author }}
+    steps:
+      - name: Checkout CI repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space & install deps
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache /usr/local/share/boost /usr/lib/jvm \
+            /usr/local/share/powershell /usr/share/swift 2>/dev/null || true
+          sudo docker image prune --all --force 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true; sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && \
+            sudo mkswap /swapfile && sudo swapon /swapfile
+          sudo -E apt-get -yqq update
+          sudo -E apt-get -yqq install build-essential clang llvm dwarves \
+            libssl-dev libelf-dev bc flex bison python3 python3-distutils \
+            xz-utils tar unzip zip zstd dos2unix ccache gettext rsync file \
+            wget curl git subversion 2>/dev/null || true
+          sudo mkdir -p "$BUILD_ROOT" && sudo chown "$USER":"$USER" "$BUILD_ROOT"
+          sudo timedatectl set-timezone "$TZ" || true
+
+      - name: Clone source (${{ inputs.source_repo }}@${{ inputs.source_ref }})
+        id: src
+        run: |
+          cd "$BUILD_ROOT"
+          URL="https://github.com/${SOURCE_REPO}.git"
+          git clone --depth 1 --single-branch --branch "$SOURCE_REF" "$URL" openwrt
+          echo "sha=$(git -C openwrt rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "full_sha=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "commit: $(git -C openwrt log --oneline -1)"
+          ln -sf "$BUILD_ROOT/openwrt" "$GITHUB_WORKSPACE/openwrt"
+
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /workdir/openwrt/dl
+            /workdir/openwrt/.ccache
+            /workdir/openwrt/staging_dir/host
+            /workdir/openwrt/staging_dir/hostpkg
+          key: ${{ inputs.cache_prefix }}-${{ steps.src.outputs.sha }}
+          restore-keys: |
+            ${{ inputs.cache_prefix }}-
+
+      - name: Apply device patches (MoonlitNight 差异)
+        if: inputs.patches != ''
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          PD="$GITHUB_WORKSPACE/${{ inputs.patches }}"
+          [ -d "$PD" ] || { echo "::error::补丁目录不存在: $PD"; exit 1; }
+          shopt -s nullglob
+          n=0
+          for p in "$PD"/*.patch; do
+            echo "--- apply $(basename "$p") ---"
+            git apply --whitespace=nowarn "$p" || git apply --3way "$p" || {
+              echo "::error::补丁应用失败: $p"; exit 1; }
+            n=$((n+1))
+          done
+          [ "$n" -gt 0 ] || { echo "::error::$PD 下没有 *.patch"; exit 1; }
+          echo "✅ 已应用 $n 个设备补丁"
+
+      - name: Prepare restored cache
+        if: steps.cache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-matched-key != ''
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          find ./staging_dir -type d -name stamp -not -path '*target*' 2>/dev/null | while read -r d; do find "$d" -type f -exec touch {} +; done || true
+          mkdir -p tmp .ccache && echo 1 > tmp/.build
+
+      - name: Apply platform feeds
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          if [ -f "$GITHUB_WORKSPACE/${FEEDS_FILE}" ]; then
+            cp "$GITHUB_WORKSPACE/${FEEDS_FILE}" feeds.conf.default
+            echo "feeds: ${FEEDS_FILE}"
+          else
+            echo "::error::缺 feeds 文件 ${FEEDS_FILE}"; exit 1
+          fi
+
+      - name: Update & install feeds
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Pull optional plugins (diy-part1.sh)
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          chmod +x "$GITHUB_WORKSPACE/diy-part1.sh"
+          "$GITHUB_WORKSPACE/diy-part1.sh"
+
+      - name: Relax cargo offline flags
+        continue-on-error: true
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          S="$GITHUB_WORKSPACE/scripts/patch-cargo-offline.sh"
+          [ -f "$S" ] && bash "$S" "$BUILD_ROOT/openwrt" || true
+
+      - name: Load configuration
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          [ -e "$GITHUB_WORKSPACE/files" ] && cp -r "$GITHUB_WORKSPACE/files" files || true
+          [ -d files/sbin ] && chmod +x files/sbin/* 2>/dev/null || true
+          [ -d files/etc/uci-defaults ] && chmod +x files/etc/uci-defaults/* 2>/dev/null || true
+
+          # 设备级 files overlay（如默认主题 uci-defaults），叠加在仓库公共 files/ 之上
+          if [ -n "${FILES_DIR:-}" ] && [ -d "$GITHUB_WORKSPACE/${FILES_DIR}" ]; then
+            cp -a "$GITHUB_WORKSPACE/${FILES_DIR}"/. .
+            [ -d files/etc/uci-defaults ] && chmod +x files/etc/uci-defaults/* 2>/dev/null || true
+            echo "✅ 设备 files overlay: ${FILES_DIR}"
+          fi
+
+          case "$CONFIG_MODE" in
+            upstream)
+              SRC="${CONFIG_PATH#upstream:}"
+              [ -f "$SRC" ] || { echo "::error::源码树缺 $SRC"; exit 1; }
+              cp "$SRC" .config
+              echo "✅ config: 源码树 ${SRC}";;
+            replace)
+              [ -f "$GITHUB_WORKSPACE/${CONFIG_PATH}" ] || { echo "::error::缺 ${CONFIG_PATH}"; exit 1; }
+              cp "$GITHUB_WORKSPACE/${CONFIG_PATH}" .config
+              echo "✅ config: 本仓库 ${CONFIG_PATH}";;
+            *)
+              touch .config
+              cat "$GITHUB_WORKSPACE/${CONFIG_PATH}" >> .config
+              echo "✅ config: 追加 diff ${CONFIG_PATH}";;
+          esac
+
+          # 按设备插件清单追加 CONFIG_PACKAGE_*=y
+          if [ -f "$GITHUB_WORKSPACE/scripts/plugins.sh" ]; then
+            bash "$GITHUB_WORKSPACE/scripts/plugins.sh" config "$ID" >> .config
+            echo "✅ 插件: $(bash "$GITHUB_WORKSPACE/scripts/plugins.sh" required "$ID" | tr '\n' ' ')"
+          fi
+
+          # 设备额外 CONFIG（逗号分隔），如 CONFIG_CCACHE=y
+          if [ -n "${EXTRA_CONFIG:-}" ]; then
+            printf '%s\n' "$EXTRA_CONFIG" | tr ',' '\n' | while IFS= read -r line; do
+              [ -n "$line" ] && printf '%s\n' "$line" >> .config
+            done
+            echo "✅ extra config: ${EXTRA_CONFIG}"
+          fi
+
+      - name: Apply device profile
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          sed -i '/CONFIG_TARGET_DEVICE_/d; /^CONFIG_TARGET_MULTI_PROFILE=/d' .config
+          {
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_DEVICE_${TARGET}_${SUBTARGET}_DEVICE_${IMAGE_DEVICE}=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_${TARGET}_${SUBTARGET}_DEVICE_${IMAGE_DEVICE}=\"\""
+          } >> .config
+          echo "已裁剪为 ${TARGET}/${SUBTARGET} DEVICE_${IMAGE_DEVICE}"
+
+      - name: Set timezone / version suffix (diy-part2.sh)
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          chmod +x "$GITHUB_WORKSPACE/diy-part2.sh"
+          FW_AUTHOR="$FW_AUTHOR" "$GITHUB_WORKSPACE/diy-part2.sh" || true
+
+      - name: Defconfig
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" "$PWD"
+
+      - name: Re-assert hidden packages after defconfig
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          [ -n "${PACKAGES_AFTER_DEFCONFIG:-}" ] || { echo "无 HIDDEN 包需补"; exit 0; }
+          IFS=',' read -ra SYMS <<< "$PACKAGES_AFTER_DEFCONFIG"
+          for sym in "${SYMS[@]}"; do
+            sym="$(echo "$sym" | xargs)"; [ -n "$sym" ] || continue
+            grep -v "^CONFIG_PACKAGE_${sym}=" .config > .config.tmp || true
+            mv .config.tmp .config
+            echo "CONFIG_PACKAGE_${sym}=y" >> .config
+            echo "  ✅ ${sym}=y"
+          done
+
+      - name: Validate configuration
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          echo "=== target/device ==="
+          grep -E "^CONFIG_TARGET_(DEVICE_|MULTI|PER_DEVICE|${TARGET})" .config | head -10 || true
+          grep -q "^CONFIG_TARGET_DEVICE_${TARGET}_${SUBTARGET}_DEVICE_${IMAGE_DEVICE}=y" .config \
+            || { echo "::error::机型 ${IMAGE_DEVICE} 未选中"; exit 1; }
+
+          # 插件清单里的包必须真进 .config
+          MISS=""
+          for p in $(bash "$GITHUB_WORKSPACE/scripts/plugins.sh" required "$ID"); do
+            if grep -q "^CONFIG_PACKAGE_${p}=y" .config; then continue; fi
+            case "$p" in
+              luci-i18n-*) echo "::warning::i18n 包未启用（可忽略）: $p" ;;
+              *) MISS="$MISS $p" ;;
+            esac
+          done
+          [ -z "$MISS" ] || { echo "::error::插件包未启用:$MISS"; exit 1; }
+
+          # PON 关键包只对 airoha 平台校验
+          if [ "$TARGET" = "airoha" ]; then
+            PONMISS=""
+            for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl luci-app-pon; do
+              grep -q "^CONFIG_PACKAGE_${p}=y" .config || PONMISS="$PONMISS $p"
+            done
+            [ -z "$PONMISS" ] || { echo "::error::PON 关键包缺失:$PONMISS"; exit 1; }
+            echo "✅ PON 关键包校验通过"
+          fi
+          echo "✅ 配置校验通过"
+
+      - name: Make download
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          OK=0
+          for i in 1 2 3; do
+            if make download -j8; then OK=1; break; fi
+            echo "::warning::download 第 $i 次失败"; sleep 5
+          done
+          [ "$OK" = 1 ] || { echo "::error::make download 连试 3 次失败"; exit 1; }
+          find dl -size -1024c -type f -delete 2>/dev/null || true
+
+      - name: Compile
+        id: compile
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          JOBS=$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print m<p?m:p}' /proc/meminfo)
+          JOBS=$(( JOBS < 1 ? 1 : JOBS ))
+          echo "开始编译 ${JOBS} 线程 / ${ID}"
+          set -o pipefail
+          make -j"$JOBS" V=s 2>&1 | tee build.log || {
+            echo "::group::build.log tail"; tail -200 build.log; echo "::endgroup::"
+            echo "::error::编译失败"; exit 1; }
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Collect firmware
+        if: steps.compile.outputs.status == 'success'
+        id: collect
+        run: |
+          cd "$BUILD_ROOT/openwrt"
+          OUT="$GITHUB_WORKSPACE/out"; rm -rf "$OUT"; mkdir -p "$OUT"
+          shopt -s nullglob
+          matched=( $OUTPUT_GLOB )
+          if [ ${#matched[@]} -eq 0 ]; then
+            echo "::error::未匹配到产物: $OUTPUT_GLOB"; find bin -maxdepth 4 | head -60; exit 1
+          fi
+          TS="$(TZ=Asia/Shanghai date +'%Y-%m-%d_%H%M%S')"
+          for f in "${matched[@]}"; do
+            base="$(basename "$f")"
+            case "$base" in
+              *sysupgrade*) cp "$f" "$OUT/${base%.itb}-${TS}.itb" ;;
+              *) cp "$f" "$OUT/" ;;
+            esac
+          done
+          # 附带元数据
+          d="$(dirname "${matched[0]}")"
+          for meta in profiles.json sha256sums *.manifest; do [ -f "$d/$meta" ] && cp "$d/$meta" "$OUT/" || true; done
+          (cd "$OUT" && sha256sum * > SHA256SUMS 2>/dev/null || true)
+          echo "stamp=${TS}" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+
+      - name: Upload artifact
+        if: steps.compile.outputs.status == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fw-${{ inputs.platform }}-${{ inputs.id }}-${{ steps.collect.outputs.stamp }}
+          path: ${{ github.workspace }}/out/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save build cache
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /workdir/openwrt/dl
+            /workdir/openwrt/.ccache
+            /workdir/openwrt/staging_dir/host
+            /workdir/openwrt/staging_dir/hostpkg
+          key: ${{ inputs.cache_prefix }}-${{ steps.src.outputs.sha }}
+
+      - name: Publish release (optional)
+        if: inputs.upload_release && steps.compile.outputs.status == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.id }}-${{ inputs.source_ref }}"
+          TAG="$(printf '%s' "$TAG" | tr '/' '-')"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "${{ inputs.id }} (${{ inputs.source_ref }})" --notes "auto build ${GITHUB_SHA}" || true
+          gh release upload "$TAG" "$GITHUB_WORKSPACE"/out/* --clobber || true
